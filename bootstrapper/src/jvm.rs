@@ -1,0 +1,102 @@
+// Copyright (c) 2024, Litwak913
+// At GPL-3.0 License
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow};
+use jni::{
+    InitArgsBuilder, JNIEnv, JavaVM,
+    objects::{JClass, JObject, JObjectArray, JValueGen},
+};
+
+use crate::consts::RUNTIME_DIR;
+
+/// Locates the `libjvm` shared library: the system JVM (located via `JAVA_HOME`) when
+/// `use_local_jvm` is set, otherwise the JVM bundled in the `runtime/` dir.
+pub fn find_libjvm(app_dir: &Path, use_local_jvm: bool) -> Result<PathBuf> {
+    let path = if use_local_jvm {
+        let dir = java_locator::locate_jvm_dyn_library()
+            .map_err(|err| anyhow!("Cannot locate the system JVM: {}", err))?;
+        Path::new(&dir).join(java_locator::get_jvm_dyn_lib_file_name())
+    } else {
+        bundled_libjvm(app_dir)
+    };
+    if !path.exists() {
+        return Err(anyhow!("JVM library not found: {}", path.display()));
+    }
+    Ok(path)
+}
+
+/// The path of the JVM bundled in the `runtime/` dir, whose layout differs per platform.
+fn bundled_libjvm(app_dir: &Path) -> PathBuf {
+    cfg_if::cfg_if! {
+        if #[cfg(target_os = "windows")] {
+            app_dir.join(RUNTIME_DIR).join("bin").join("server").join("jvm.dll")
+        } else if #[cfg(target_os = "linux")] {
+            app_dir.join(RUNTIME_DIR).join("bin").join("server").join("libjvm.so")
+        } else if #[cfg(target_os = "macos")] {
+            app_dir
+                .join(RUNTIME_DIR)
+                .join("Contents")
+                .join("Home")
+                .join("lib")
+                .join("server")
+                .join("libjvm.dylib")
+        }
+    }
+}
+
+/// Creates the JVM in-process with the given classpath and options.
+pub fn create_jvm(classpath: &str, jvm_args: &[String], libjvm: &Path) -> Result<JavaVM> {
+    let mut arg_builder = InitArgsBuilder::new();
+    arg_builder
+        .try_option(format!("-Djava.class.path={}", classpath))
+        .with_context(|| "Failed to parse jar args")?;
+    for arg in jvm_args {
+        arg_builder
+            .try_option(arg.as_str())
+            .with_context(|| format!("Failed to parse JVM arg: {}", arg))?;
+    }
+    let jvm_args = arg_builder
+        .build()
+        .with_context(|| "Failed to build JVM args")?;
+    JavaVM::with_libjvm(jvm_args, || Ok(libjvm)).with_context(|| "Failed to launch JVM")
+}
+
+/// Builds the Java `String[]` of the ArkPets arguments.
+pub fn build_args_array<'a>(args: &[String], env: &mut JNIEnv<'a>) -> Result<JObjectArray<'a>> {
+    let arr_string_class = env.find_class("java/lang/String")?;
+    let mut j_str = Vec::with_capacity(args.len());
+    for arg in args {
+        j_str.push(env.new_string(arg)?);
+    }
+    let j_args = env.new_object_array(j_str.len() as i32, arr_string_class, JObject::null())?;
+    for (i, arg) in j_str.iter().enumerate() {
+        env.set_object_array_element(&j_args, i as i32, arg)?;
+    }
+    Ok(j_args)
+}
+
+/// Sets the context ClassLoader of the current thread, which JavaFX FXML loading requires.
+pub fn set_thread_class_loader(env: &mut JNIEnv, main_class: &JClass) -> Result<()> {
+    let thread_class = env.find_class("java/lang/Thread")?;
+    let current_jvm_thread = env
+        .call_static_method(thread_class, "currentThread", "()Ljava/lang/Thread;", &[])?
+        .l()?;
+    let current_class_loader = env
+        .call_method(
+            main_class,
+            "getClassLoader",
+            "()Ljava/lang/ClassLoader;",
+            &[],
+        )?
+        .l()?;
+    env.call_method(
+        current_jvm_thread,
+        "setContextClassLoader",
+        "(Ljava/lang/ClassLoader;)V",
+        &[JValueGen::Object(&current_class_loader)],
+    )?
+    .v()?;
+    Ok(())
+}

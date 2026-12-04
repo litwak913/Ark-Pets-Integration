@@ -1,13 +1,24 @@
+# The example launch.toml of the ArkPets bootstrapper (apbs2).
+# It must be renamed to launch.toml and placed in the app dir.
+
 [arkpets]
-plugins = []
+# The ArkPets version, used to locate app/desktop-<ver>.jar
 ver = "3.7.1"
+# The arguments passed to the ArkPets main class
 args = ["--debug"]
+# The fully qualified name of the ArkPets main class
 main = "cn.harryh.arkpets.BootstrapLauncher"
 
 [runtime]
+# The extra options passed to the JVM
 jvm_args = ["-Darkpets.appimage=1"]
+# Whether to use the user data dir as the working dir
 use_user_data = false
+# true loads the system JVM (located via JAVA_HOME), false loads the JVM bundled in runtime/
+use_local_jvm = false
 
 [launcher]
+# Whether to allocate a console (Windows only, ignored elsewhere)
 console = true
+# The max log level: 0 = Off, 1 = Error, 2 = Warn, 3 = Info, 4 = Debug, 5 = Trace
 log_level = 5
