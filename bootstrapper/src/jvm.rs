@@ -46,6 +46,19 @@ fn bundled_libjvm(app_dir: &Path) -> PathBuf {
     }
 }
 
+/// The home dir of the JVM bundled in the `runtime/` dir, whose layout differs per platform.
+pub fn bundled_java_home(app_dir: &Path) -> PathBuf {
+    cfg_if::cfg_if! {
+        if #[cfg(target_os = "windows")] {
+            app_dir.join(RUNTIME_DIR)
+        } else if #[cfg(target_os = "linux")] {
+            app_dir.join(RUNTIME_DIR)
+        } else if #[cfg(target_os = "macos")] {
+            app_dir.join(RUNTIME_DIR).join("Contents").join("Home")
+        }
+    }
+}
+
 /// Creates the JVM in-process with the given classpath and options.
 pub fn create_jvm(classpath: &str, jvm_args: &[String], libjvm: &Path) -> Result<JavaVM> {
     let mut arg_builder = InitArgsBuilder::new();

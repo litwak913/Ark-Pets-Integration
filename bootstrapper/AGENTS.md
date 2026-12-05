@@ -23,7 +23,7 @@ options configurable from a `launch.toml` file shipped next to the executable.
 | `launcher.rs`  | `launcher_main()` and its steps: init → load config → prepare env → create JVM → call main class |
 | `config.rs`    | `launch.toml` schema (`Config` / `ArkPetsConfig` / `RuntimeConfig` / `LauncherConfig`) — deserialize only |
 | `consts.rs`    | Layout of the distribution dir: `app/` (jars), `runtime/` (bundled JVM), `plugins/` (plugin jars), plus `launch.toml`, the launcher version and the debug app dir |
-| `jvm.rs`       | `find_libjvm`, `create_jvm`, building the Java `String[]` args, and `set_thread_class_loader` (required for JavaFX FXML to load resources) |
+| `jvm.rs`       | `find_libjvm`, `bundled_java_home`, `create_jvm`, building the Java `String[]` args, and `set_thread_class_loader` (required for JavaFX FXML to load resources) |
 | `platform.rs` | `prepare()` plus Unix signal reset, Windows console, macOS Cocoa run-loop thread |
 | `paths.rs`     | Jar discovery and classpath joining (platform path separator via `env::join_paths`) |
 | `dialog.rs`    | `show_err` (native error dialog)                                              |
@@ -39,6 +39,10 @@ options configurable from a `launch.toml` file shipped next to the executable.
   and may open a console; never assume `current_exe()` logic in debug.
 - **JVM lookup**: `use_local_jvm = true` loads the **system** JVM located via `java-locator`
   (`JAVA_HOME`), `use_local_jvm = false` loads the JVM bundled in the `runtime/` dir.
+- **JVM home**: when the bundled JVM is used, `-Djava.home=<app dir>/runtime[/Contents/Home]` is appended to
+  `runtime.jvm_args`, since ArkPets spawns its pet processes with `java.home/bin/java`.
+- **Argument forwarding**: the process arguments (`std::env::args().skip(1)`) are appended to `arkpets.args`
+  before the main class is called, so launchers such as launchd can pass flags like `--direct-start`.
 - **Launcher config**: `launcher.console` decides whether a console is allocated on Windows (ignored
   elsewhere); `launcher.log_level` (0 = Off … 5 = Trace) is applied right after the config is loaded,
   so the messages logged before that use the initial Debug level.

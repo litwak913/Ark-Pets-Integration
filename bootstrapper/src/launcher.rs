@@ -1,7 +1,7 @@
 // Copyright (c) 2024, Litwak913
 // At GPL-3.0 License
 
-use std::env::{current_dir, set_current_dir};
+use std::env::{args, current_dir, set_current_dir};
 use std::fs::{create_dir_all, read_to_string};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,9 @@ use log::{debug, info, warn};
 
 use crate::config::Config;
 use crate::consts::{LAUNCH_CONFIG_FILE, LAUNCHER_VERSION, LIBS_DIR, PLUGINS_DIR};
-use crate::jvm::{build_args_array, create_jvm, find_libjvm, set_thread_class_loader};
+use crate::jvm::{
+    build_args_array, bundled_java_home, create_jvm, find_libjvm, set_thread_class_loader,
+};
 use crate::logger::level_filter_from_usize;
 use crate::paths::{get_jar_list, join_classpath};
 use crate::platform;
@@ -40,7 +42,14 @@ pub fn launcher_main() -> Result<()> {
     info!("Initializing the JVM");
     let libjvm_path = find_libjvm(&app_dir, config.runtime.use_local_jvm)?;
     debug!("JVM Library path {}", libjvm_path.display());
-    let jvm = create_jvm(&classpath, &config.runtime.jvm_args, &libjvm_path)?;
+    let mut jvm_args = config.runtime.jvm_args.clone();
+    if !config.runtime.use_local_jvm {
+        // The bundled JVM must expose its home, since ArkPets spawns pet processes with java.home/bin/java.
+        let java_home = bundled_java_home(&app_dir);
+        debug!("JVM Home path {}", java_home.display());
+        jvm_args.push(format!("-Djava.home={}", java_home.display()));
+    }
+    let jvm = create_jvm(&classpath, &jvm_args, &libjvm_path)?;
 
     // 5. Find main class and prepare JVM environment
     info!("Preparing the JVM environment");
@@ -51,7 +60,11 @@ pub fn launcher_main() -> Result<()> {
     let ap_main_class = env
         .find_class(&main_class_name)
         .with_context(|| format!("Cannot find main class {}", config.arkpets.main))?;
-    let ap_args = build_args_array(&config.arkpets.args, &mut env)?;
+    // The process arguments are appended to the configured ones, so that launchers such as
+    // launchd can pass flags like --direct-start to the ArkPets main class.
+    let mut ap_args_vec = config.arkpets.args.clone();
+    ap_args_vec.extend(args().skip(1));
+    let ap_args = build_args_array(&ap_args_vec, &mut env)?;
     set_thread_class_loader(&mut env, &ap_main_class)?;
 
     // 6. It's Goldenglow time!
