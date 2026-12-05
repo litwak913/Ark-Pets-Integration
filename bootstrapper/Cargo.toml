@@ -7,8 +7,8 @@ build = "build.rs"
 [dependencies]
 anyhow = "1.0.105"
 cfg-if = "1.0.5"
-dirs = "6.0.0"
-jni = { version = "0.21.1", features = ["invocation"] }
+dirs = "7.0.0"
+jni = { version = "0.22.4", features = ["invocation"] }
 log = { version = "0.4.35", features = ["std"] }
 native-dialog = { version = "0.9.7", features = ["windows_dpi_awareness", "windows_visual_styles"] }
 serde = { version = "1.0.229", features = ["derive"] }

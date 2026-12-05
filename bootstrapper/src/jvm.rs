@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use jni::{
-    InitArgsBuilder, JNIEnv, JavaVM,
-    objects::{JClass, JObject, JObjectArray, JValueGen},
+    Env, JValue, jni_sig, jni_str,
+    objects::{JClass, JObjectArray, JString},
+    vm::{InitArgsBuilder, JavaVM},
 };
 
 use crate::consts::RUNTIME_DIR;
@@ -77,38 +78,43 @@ pub fn create_jvm(classpath: &str, jvm_args: &[String], libjvm: &Path) -> Result
 }
 
 /// Builds the Java `String[]` of the ArkPets arguments.
-pub fn build_args_array<'a>(args: &[String], env: &mut JNIEnv<'a>) -> Result<JObjectArray<'a>> {
-    let arr_string_class = env.find_class("java/lang/String")?;
-    let mut j_str = Vec::with_capacity(args.len());
-    for arg in args {
-        j_str.push(env.new_string(arg)?);
-    }
-    let j_args = env.new_object_array(j_str.len() as i32, arr_string_class, JObject::null())?;
-    for (i, arg) in j_str.iter().enumerate() {
-        env.set_object_array_element(&j_args, i as i32, arg)?;
+pub fn build_args_array<'a>(
+    args: &[String],
+    env: &mut Env<'a>,
+) -> Result<JObjectArray<'a, JString<'a>>> {
+    // The array is typed as `String[]`, so its elements must be `JString`s.
+    let j_args = JObjectArray::<JString>::new(env, args.len(), &JString::null())?;
+    for (i, arg) in args.iter().enumerate() {
+        let j_str = env.new_string(arg)?;
+        j_args.set_element(env, i, &j_str)?;
     }
     Ok(j_args)
 }
 
 /// Sets the context ClassLoader of the current thread, which JavaFX FXML loading requires.
-pub fn set_thread_class_loader(env: &mut JNIEnv, main_class: &JClass) -> Result<()> {
-    let thread_class = env.find_class("java/lang/Thread")?;
+pub fn set_thread_class_loader(env: &mut Env, main_class: &JClass) -> Result<()> {
+    let thread_class = env.find_class(jni_str!("java/lang/Thread"))?;
     let current_jvm_thread = env
-        .call_static_method(thread_class, "currentThread", "()Ljava/lang/Thread;", &[])?
+        .call_static_method(
+            thread_class,
+            jni_str!("currentThread"),
+            jni_sig!("()Ljava/lang/Thread;"),
+            &[],
+        )?
         .l()?;
     let current_class_loader = env
         .call_method(
             main_class,
-            "getClassLoader",
-            "()Ljava/lang/ClassLoader;",
+            jni_str!("getClassLoader"),
+            jni_sig!("()Ljava/lang/ClassLoader;"),
             &[],
         )?
         .l()?;
     env.call_method(
         current_jvm_thread,
-        "setContextClassLoader",
-        "(Ljava/lang/ClassLoader;)V",
-        &[JValueGen::Object(&current_class_loader)],
+        jni_str!("setContextClassLoader"),
+        jni_sig!("(Ljava/lang/ClassLoader;)V"),
+        &[JValue::Object(&current_class_loader)],
     )?
     .v()?;
     Ok(())

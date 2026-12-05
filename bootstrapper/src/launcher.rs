@@ -6,7 +6,7 @@ use std::fs::{create_dir_all, read_to_string};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use jni::objects::{JObject, JValueGen};
+use jni::{JValue, jni_sig, jni_str, objects::JObject, strings::JNIString};
 use log::{debug, info, warn};
 
 use crate::config::Config;
@@ -53,29 +53,32 @@ pub fn launcher_main() -> Result<()> {
 
     // 5. Find main class and prepare JVM environment
     info!("Preparing the JVM environment");
-    let mut env = jvm
-        .attach_current_thread()
-        .with_context(|| "Cannot attach the current thread")?;
-    let main_class_name = config.arkpets.main.replace('.', "/");
-    let ap_main_class = env
-        .find_class(&main_class_name)
-        .with_context(|| format!("Cannot find main class {}", config.arkpets.main))?;
+    let main_class_name = JNIString::new(config.arkpets.main.replace('.', "/"));
     // The process arguments are appended to the configured ones, so that launchers such as
     // launchd can pass flags like --direct-start to the ArkPets main class.
     let mut ap_args_vec = config.arkpets.args.clone();
     ap_args_vec.extend(args().skip(1));
-    let ap_args = build_args_array(&ap_args_vec, &mut env)?;
-    set_thread_class_loader(&mut env, &ap_main_class)?;
+    // Since jni 0.22 the JNI environment is only lent to us inside a closure, so the whole
+    // JVM-side work happens here. The thread stays attached until it exits.
+    jvm.attach_current_thread(|env| -> Result<()> {
+        let ap_main_class = env
+            .find_class(&main_class_name)
+            .with_context(|| format!("Cannot find main class {}", config.arkpets.main))?;
+        let ap_args = build_args_array(&ap_args_vec, env)?;
+        set_thread_class_loader(env, &ap_main_class)?;
 
-    // 6. It's Goldenglow time!
-    info!("It's Goldenglow time!");
-    env.call_static_method(
-        ap_main_class,
-        "main",
-        "([Ljava/lang/String;)V",
-        &[JValueGen::Object(&JObject::from(ap_args))],
-    )?
-    .v()?;
+        // 6. It's Goldenglow time!
+        info!("It's Goldenglow time!");
+        env.call_static_method(
+            ap_main_class,
+            jni_str!("main"),
+            jni_sig!("([Ljava/lang/String;)V"),
+            &[JValue::Object(&JObject::from(ap_args))],
+        )?
+        .v()?;
+        Ok(())
+    })
+    .with_context(|| "Cannot attach the current thread")?;
     Ok(())
 }
 
