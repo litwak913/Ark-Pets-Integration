@@ -91,12 +91,12 @@ fn init_launcher() -> Result<PathBuf> {
     Ok(app_dir)
 }
 
-/// Resolves the app dir: debug builds use a locally installed ArkPets.app,
-/// release builds use the dir containing the executable.
+/// Resolves the app dir: debug builds use a locally installed ArkPets, release builds use the dir
+/// containing the executable.
 fn resolve_app_dir() -> Result<PathBuf> {
     cfg_if::cfg_if! {
         if #[cfg(debug_assertions)] {
-            Ok(PathBuf::from(crate::consts::APP_DIR))
+            debug_app_dir()
         } else {
             use std::env::current_exe;
 
@@ -106,6 +106,30 @@ fn resolve_app_dir() -> Result<PathBuf> {
                 app_dir.pop(); // the .app bundle root
             }
             Ok(app_dir)
+        }
+    }
+}
+
+/// Resolves the app dir used by debug builds, which run against a locally installed ArkPets:
+/// the `ARKPETS_APP_DIR` env, or else the default install location of the platform.
+#[cfg(debug_assertions)]
+pub fn debug_app_dir() -> Result<PathBuf> {
+    use anyhow::anyhow;
+
+    if let Ok(dir) = std::env::var(crate::consts::APP_DIR_ENV)
+        && !dir.trim().is_empty()
+    {
+        return Ok(PathBuf::from(dir));
+    }
+    cfg_if::cfg_if! {
+        if #[cfg(target_os = "macos")] {
+            Ok(PathBuf::from("/Applications/ArkPets.app"))
+        } else if #[cfg(target_os = "windows")] {
+            dirs::data_local_dir()
+                .map(|dir| dir.join("Programs").join("ArkPets"))
+                .ok_or_else(|| anyhow!("Cannot determine the app dir"))
+        } else {
+            Err(anyhow!("Set {} to the app dir", crate::consts::APP_DIR_ENV))
         }
     }
 }

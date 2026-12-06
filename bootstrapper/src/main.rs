@@ -20,8 +20,6 @@ use log::{info, warn};
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
-#[cfg(debug_assertions)]
-use crate::consts::APP_DIR;
 use crate::dialog::show_err;
 use crate::launcher::launcher_main;
 #[cfg(target_os = "macos")]
@@ -32,7 +30,9 @@ const CHILD_ENV_NAME: &str = "ARKPETS_BOOTSTRAPPER_CHILD";
 
 fn main() {
     #[cfg(debug_assertions)]
-    let _ = std::env::set_current_dir(APP_DIR);
+    if let Ok(app_dir) = launcher::debug_app_dir() {
+        let _ = std::env::set_current_dir(app_dir);
+    }
 
     if let Err(err) = logger::init(log::LevelFilter::Debug) {
         show_err(format!("Failed to init logger: {}", err));

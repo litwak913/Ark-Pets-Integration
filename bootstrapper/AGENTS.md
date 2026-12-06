@@ -22,7 +22,7 @@ options configurable from a `launch.toml` file shipped next to the executable.
 | `main.rs`      | Entry point only: init the logger, then run `launcher_main` (on a worker thread plus a Cocoa thread on macOS) |
 | `launcher.rs`  | `launcher_main()` and its steps: init → load config → prepare env → create JVM → call main class |
 | `config.rs`    | `launch.toml` schema (`Config` / `ArkPetsConfig` / `RuntimeConfig` / `LauncherConfig`) — deserialize only |
-| `consts.rs`    | Layout of the distribution dir: `app/` (jars), `runtime/` (bundled JVM), `plugins/` (plugin jars), plus `launch.toml`, the launcher version and the debug app dir |
+| `consts.rs`    | Layout of the distribution dir: `app/` (jars), `runtime/` (bundled JVM), `plugins/` (plugin jars), plus `launch.toml` and the launcher version |
 | `jvm.rs`       | `find_libjvm`, `bundled_java_home`, `create_jvm`, building the Java `String[]` args, and `set_thread_class_loader` (required for JavaFX FXML to load resources) |
 | `platform.rs` | `prepare()` plus Unix signal reset, Windows console, macOS Cocoa run-loop thread |
 | `paths.rs`     | Jar discovery and classpath joining (platform path separator via `env::join_paths`) |
@@ -32,11 +32,13 @@ options configurable from a `launch.toml` file shipped next to the executable.
 
 ## Runtime Behavior Notes
 
-- **Config discovery**: `launch.toml` is read from the app dir (executable's parent; on macOS two
-  levels up, i.e. the `.app` bundle root). `example.toml` documents the schema. Classpath is
-  `app/desktop-<ver>.jar` + every jar in `plugins/`, joined with the platform separator.
-- **Debug-vs-release paths differ**: debug builds hardcode `/Applications/ArkPets.app` as the app dir
-  and may open a console; never assume `current_exe()` logic in debug.
+- **Config discovery**: `launch.toml` is read from the app dir, which is the executable's parent on
+  Windows (the install dir) and two levels up on macOS (i.e. the `.app` bundle root).
+  `example.toml` documents the schema. Classpath is `app/desktop-<ver>.jar` + every jar in `plugins/`,
+  joined with the platform separator.
+- **Debug-vs-release paths differ**: debug builds do not use `current_exe()`. Their app dir is the
+  `ARKPETS_APP_DIR` env, or else the default install location of the platform
+  (`/Applications/ArkPets.app`, `%LOCALAPPDATA%\Programs\ArkPets`); the working dir is set to it on startup.
 - **JVM lookup**: `use_local_jvm = true` loads the **system** JVM located via `java-locator`
   (`JAVA_HOME`), `use_local_jvm = false` loads the JVM bundled in the `runtime/` dir.
 - **JVM home**: when the bundled JVM is used, `-Djava.home=<app dir>/runtime[/Contents/Home]` is appended to
@@ -68,8 +70,16 @@ cargo clippy           # lint before committing
 cargo fmt              # default rustfmt profile; no rustfmt.toml overrides
 ```
 
-There are currently no tests. The debug build assumes an installed `/Applications/ArkPets.app`
-to run against.
+There are currently no tests. The debug build runs against a locally installed ArkPets, whose dir
+can be overridden with `ARKPETS_APP_DIR`.
+
+## Releasing
+
+Binaries are published by the `.github/workflows/bootstrapper.yml` workflow of this repo:
+pushing a tag `bootstrapper-v<version>` (the suffix must equal the `version` in `Cargo.toml`)
+builds `apbs2` for `x86_64`/`aarch64` Windows and macOS, and uploads the four release assets
+(`apbs2-<version>-<triple>[.exe]`) to the GitHub Release of that tag.
+The ArkPets build CI downloads them from that Release instead of compiling the bootstrapper itself.
 
 ## Conventions
 

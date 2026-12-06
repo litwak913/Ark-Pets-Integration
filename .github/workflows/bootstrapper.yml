@@ -1,0 +1,86 @@
+name: Bootstrapper
+
+# Builds the apbs2 bootstrapper for all supported platforms and publishes the binaries
+# to the GitHub Release of the pushed tag. Push a tag like "bootstrapper-v0.1.0" to
+# trigger a release; the tag suffix must match the version in bootstrapper/Cargo.toml.
+
+on:
+  push:
+    tags: ['bootstrapper-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            ext: .exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ''
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      # Guards against the release tag drifting away from the crate version.
+      - name: Check version tag
+        shell: bash
+        run: |
+          VERSION=$(grep -m1 '^version' bootstrapper/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          TAG="${GITHUB_REF_NAME#bootstrapper-v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the crate version $VERSION in bootstrapper/Cargo.toml."
+            exit 1
+          fi
+          echo "APBS2_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build bootstrapper
+        working-directory: bootstrapper
+        run: cargo build --release --target ${{ matrix.target }}
+
+      # The asset name carries the version and the target triple, so that the
+      # ArkPets CI can pick the matching binary per runner OS and architecture.
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir dist
+          cp "bootstrapper/target/${{ matrix.target }}/release/apbs2${{ matrix.ext }}" \
+             "dist/apbs2-${{ env.APBS2_VERSION }}-${{ matrix.target }}${{ matrix.ext }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: apbs2-${{ matrix.target }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
