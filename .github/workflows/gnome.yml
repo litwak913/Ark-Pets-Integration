@@ -39,6 +39,7 @@ jobs:
         with:
           node-version: lts/*
           cache: pnpm
+          cache-dependency-path: GNOME/pnpm-lock.yaml
 
       - name: Install dependencies
         working-directory: GNOME
