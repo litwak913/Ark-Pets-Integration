@@ -1,0 +1,87 @@
+name: GNOME
+
+# Builds the GNOME Shell extension zip and publishes it to the GitHub Release
+# of the pushed tag. Push a tag like "gnome-v2" to trigger a release; the tag
+# suffix must match the version in GNOME/metadata.json.
+
+on:
+  push:
+    tags: ['gnome-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      # Guards against the release tag drifting away from the extension version.
+      - name: Check version tag
+        run: |
+          VERSION=$(jq -r '.version' GNOME/metadata.json)
+          TAG="${GITHUB_REF_NAME#gnome-v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the extension version $VERSION in GNOME/metadata.json."
+            exit 1
+          fi
+          echo "EXT_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Install dependencies
+        working-directory: GNOME
+        run: pnpm install --frozen-lockfile
+
+      # Per GNOME/AGENTS.md: lint + a successful build is the verification gate.
+      - name: Lint
+        working-directory: GNOME
+        run: pnpm lint
+
+      - name: Build extension
+        working-directory: GNOME
+        run: pnpm build
+
+      - name: Package extension
+        working-directory: GNOME
+        run: pnpm package
+
+      # The asset name carries the extension version, so that the ArkPets CI
+      # can pick the matching zip per protocol version.
+      - name: Stage artifact
+        run: |
+          mkdir dist
+          cp "GNOME/dist/arkpets-integration@harryh.cn.zip" \
+             "dist/arkpets-integration@harryh.cn-v${EXT_VERSION}.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: gnome-extension
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
