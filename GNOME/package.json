@@ -20,7 +20,7 @@
         "typescript-eslint": "^8.59.1"
     },
     "scripts": {
-        "lint": "eslint --flag unstable_ts_config",
+        "lint": "eslint",
         "package": "cd dist && zip ./arkpets-integration@harryh.cn.zip -9r .",
         "install-ext": "gnome-extensions install --force ./dist/arkpets-integration@harryh.cn.zip",
         "build": "tsc && cp metadata.json ./dist"
