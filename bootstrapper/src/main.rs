@@ -16,14 +16,19 @@ use std::process::exit;
 
 use log::error;
 #[cfg(target_os = "macos")]
-use log::info;
+use log::{info, warn};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 #[cfg(debug_assertions)]
 use crate::consts::APP_DIR;
 use crate::dialog::show_err;
 use crate::launcher::launcher_main;
 #[cfg(target_os = "macos")]
-use crate::platform::start_cocoa_thread;
+use crate::platform::{start_cocoa_thread, stop_cocoa_thread, wait_cocoa_thread_exit};
+
+/// The env that marks this process as an instance spawned by the ArkPets launcher.
+const CHILD_ENV_NAME: &str = "ARKPETS_BOOTSTRAPPER_CHILD";
 
 fn main() {
     #[cfg(debug_assertions)]
@@ -38,10 +43,19 @@ fn main() {
         if #[cfg(target_os = "macos")] {
             // The JVM must run on a worker thread while the main thread runs the Cocoa run loop.
             info!("Starting Worker Thread");
-            std::thread::spawn(|| {
-                if let Err(err) = launcher_main() {
-                    fail(&err);
+            std::thread::spawn(|| match launcher_main() {
+                Ok(()) => {
+                    // The main class returned without terminating the JVM, so this process
+                    // must not be left hanging on the Cocoa run loop.
+                    info!("The main class returned, stopping the Cocoa thread");
+                    let stopped = stop_cocoa_thread().is_ok()
+                        && wait_cocoa_thread_exit(Duration::from_secs(2));
+                    if !stopped {
+                        warn!("The Cocoa thread did not stop in time, exiting directly");
+                        exit(0);
+                    }
                 }
+                Err(err) => fail(&err),
             });
             info!("Starting Cocoa Thread");
             if let Err(err) = start_cocoa_thread() {
@@ -59,8 +73,18 @@ fn main() {
 
 /// Logs the error and shows it in a native error dialog.
 fn report(err: &anyhow::Error) {
-    error!("{:#}", err);
-    show_err(format!("{:#}", err));
+    if is_child_mode() {
+        // The launcher reports the failure of its instances itself, so no dialog is shown here.
+        eprintln!("[ERROR] Bootstrapper: {:#}", err);
+    } else {
+        error!("{:#}", err);
+        show_err(format!("{:#}", err));
+    }
+}
+
+/// Whether this process is an instance spawned by the ArkPets launcher.
+fn is_child_mode() -> bool {
+    std::env::var(CHILD_ENV_NAME).is_ok_and(|value| value == "1")
 }
 
 /// Reports the error and terminates the process.

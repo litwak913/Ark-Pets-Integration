@@ -5,9 +5,21 @@ use anyhow::Result;
 use log::debug;
 
 #[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::{
     CFRunLoop, CFRunLoopRunResult, CFRunLoopTimer, kCFAllocatorDefault, kCFRunLoopDefaultMode,
 };
+
+/// Whether a stop of the Cocoa run loop has been requested by `stop_cocoa_thread`.
+#[cfg(target_os = "macos")]
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Whether the Cocoa run loop of the main thread has already returned.
+#[cfg(target_os = "macos")]
+static COCOA_THREAD_EXITED: AtomicBool = AtomicBool::new(false);
 
 /// Prepares the platform-specific environment before the JVM starts.
 /// `console` requests a console on Windows and is ignored elsewhere.
@@ -89,10 +101,48 @@ pub fn start_cocoa_thread() -> Result<()> {
         .with_context(|| "Failed to create timer")?;
         let current = CFRunLoop::current().with_context(|| "Failed to get mainloop")?;
         current.add_timer(Some(&*timer), kCFRunLoopDefaultMode);
-        while CFRunLoop::run_in_mode(kCFRunLoopDefaultMode, 1e20, false)
-            != CFRunLoopRunResult::Finished
-        {}
+        loop {
+            // A stop may have been requested before this thread entered the run loop.
+            if STOP_REQUESTED.load(Ordering::SeqCst) {
+                break;
+            }
+            let result = CFRunLoop::run_in_mode(kCFRunLoopDefaultMode, 1e20, false);
+            if result == CFRunLoopRunResult::Finished || result == CFRunLoopRunResult::Stopped {
+                break;
+            }
+        }
     }
 
+    COCOA_THREAD_EXITED.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+/// Requests a stop of the Cocoa run loop running on the main thread, so that
+/// `start_cocoa_thread` returns. It may be called from any thread.
+#[cfg(target_os = "macos")]
+pub fn stop_cocoa_thread() -> Result<()> {
+    use anyhow::Context;
+
+    STOP_REQUESTED.store(true, Ordering::SeqCst);
+    let main = CFRunLoop::main().with_context(|| "Failed to get mainloop")?;
+    // Waking the run loop up first, so that a stop request is never missed while it is waiting.
+    main.wake_up();
+    main.stop();
+    Ok(())
+}
+
+/// Waits until the Cocoa run loop of the main thread has returned.
+/// Returns `false` if it is still running after the given timeout.
+#[cfg(target_os = "macos")]
+pub fn wait_cocoa_thread_exit(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if COCOA_THREAD_EXITED.load(Ordering::SeqCst) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

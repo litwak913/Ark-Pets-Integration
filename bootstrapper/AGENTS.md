@@ -48,6 +48,13 @@ options configurable from a `launch.toml` file shipped next to the executable.
   so the messages logged before that use the initial Debug level.
 - **macOS threading is load-bearing**: the JVM runs on a worker thread while the main thread runs a
   Cocoa `CFRunLoop` — required for AWT/Swing. Do not restructure `main()`.
+- **The process never hangs after the main class returns**: on macOS the worker thread stops the
+  main thread's Cocoa run loop (`stop_cocoa_thread` plus the bounded `wait_cocoa_thread_exit`,
+  falling back to a direct `exit(0)`), so a main class that returns without calling
+  `System.exit` cannot leave the process running forever.
+- **Child mode**: when `ARKPETS_BOOTSTRAPPER_CHILD=1` is set (the ArkPets launcher sets it for the
+  pet instances it spawns), failures are reported to stderr instead of a native error dialog,
+  since the launcher shows its own error dialog.
 - **Unix signals are reset to `SIG_DFL`** (SIGSEGV/SIGBUS/SIGINT) before the JVM starts; the JVM
   installs its own handlers.
 - Failures surface through `anyhow` context chains and are shown via `show_err` + `exit(-1)`.
